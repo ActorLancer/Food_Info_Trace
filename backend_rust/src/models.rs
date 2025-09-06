@@ -68,6 +68,7 @@ pub struct FoodRecordDetailResponse {
 
 // 专门用于从数据库查询 metadata_json 字符串的结构体
 #[derive(sqlx::FromRow, Debug)]
+#[allow(dead_code)]
 pub struct RawFoodRecord {
     pub product_id: String,
     pub onchain_metadata_hash: String,
@@ -84,6 +85,7 @@ pub struct RawFoodListItem {
     pub created_at: DateTime<Utc>,
 }
 
+// 定义分页查询返回的结构体
 #[derive(Serialize, Debug)]
 pub struct PaginatedFoodListResponse {
     pub items: Vec<FoodListItem>, // 当前页的数据项

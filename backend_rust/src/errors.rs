@@ -1,28 +1,30 @@
-use actix_web::{error::ResponseError, guard::fn_guard, http::StatusCode, HttpResponse};
-use serde::Serialize;
+use actix_web::{error::ResponseError, http::StatusCode, HttpResponse};
 use std::fmt;
 use sqlx::Error as SqlxError;
 
+use regex::Regex;
+
+fn extract_mysql_conflict_info(message: &str) -> Option<String> {
+    // MySQL 错误消息格式：Duplicate entry 'xxx' for key 'table.field'
+    let re = Regex::new(r"Duplicate entry '(.+)' for key '([^']+)'").ok()?;
+    re.captures(message).map(|caps| {
+        // 这里的 caps[2] 可能是 'us ers.email' 或 'email'
+        format!("字段 {} 的值 {} 已存在", &caps[2], &caps[1])
+    })
+}
+
+// 统一错误类型
 #[derive(Debug)]
 pub enum AppError {
-    DatabaseError(SqlxError),
-    NotFound(String),       // 例如 Product with ID not found
-    InvalidInput(String),   // 例如 Metadata format is invalid
-    Conflict(String),       // 例如 Product ID X already exists
-    InternalError(String),  // 通用内部错误
+    DatabaseError(SqlxError),   // 数据库操作失败
+    NotFound(String),       // 查找不到某个商品时，例如 Product with ID not found
+    InvalidInput(String),   // 前端传来的数据格式不对，例如 Metadata format is invalid
+    Conflict(String),       // 插入重复主键，例如 Product ID X already exists
+    InternalError(String),  // 代码逻辑异常或未知错误，通用内部错误
     // 可以根据需要添加更多错误变体，例如：
     // SerializationError(serde_json::Error),
     // Unauthorized,
     // Forbidden,
-}
-
-// 定义一个简单的 JSON 错误响应结构
-#[derive(Serialize)]
-struct ErrorResponse {
-    status: String,
-    message: String,
-    #[serde(skip_serializing_if = "Option::is_none")] // 只有在 debug 模式或特定条件下才显示详情
-    detail: Option<String>,
 }
 
 // 为自定义错误类型实现 std::fmt::Display，用于错误消息的文本表示
@@ -40,6 +42,9 @@ impl fmt::Display for AppError {
 
 // 为自定义错误类型实现 std::error::Error trait，使其成为一个标准的 Rust 错误
 impl std::error::Error for AppError {
+    // 返回导致当前错误的“错误源”（即底层错误）
+    // 实现错误链（error chaining），返回原始的错误库错误
+    // 返回 None，表示没有底层错误
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             AppError::DatabaseError(e) => Some(e),  // 将稍微底层的 sqlx::Error 作为 source
@@ -49,6 +54,7 @@ impl std::error::Error for AppError {
 }
 
 // KEY: 为 AppError 实现 Actix Web 的 ResponseError trait
+// 将自定义错误转换为 HTTP 响应（自定义响应内容和状态码）
 impl ResponseError for AppError {
     fn status_code(&self) -> StatusCode {
         match self {
@@ -62,24 +68,8 @@ impl ResponseError for AppError {
 
     fn error_response(&self) -> HttpResponse {
         let status_code = self.status_code();
-        let error_message = self.to_string(); // 使用 Display impl 获取消息
 
-        // 对于生产环境，可能不希望暴露详细的数据库错误给客户端
-        // 可以根据 AppError 的变体决定 detail 的内容
-        let detail_message = match self {
-            AppError::DatabaseError(e) if cfg!(debug_assertions) => Some(e.to_string()), // Debug 模式下显示详细DB错误
-            _ => None,
-        };
-
-        // 使用我们之前定义的 GenericResponse 也可以，或者专门的 ErrorResponse
-        // 这里用 GenericResponse 简化
-        // crate::models::GenericResponse {
-        //     status: "error".to_string(),
-        //     message: error_message,
-        // }.respond_to_somehow(); // 需要找到一个方法将 GenericResponse 转换为 HttpResponse
-        //                        // 或者直接构建 HttpResponse
-
-        // 直接构建 HttpResponse:
+        // 直接构建 HttpResponse
         HttpResponse::build(status_code).json(crate::models::GenericResponse {
             status: "error".to_string(),
             // 对于客户端，我们可能只想显示一个通用的消息，而不是 Display trait 生成的详细消息
@@ -91,7 +81,6 @@ impl ResponseError for AppError {
                 AppError::Conflict(m) => m.clone(),
                 AppError::InternalError(m) => m.clone(),
             },
-            // detail: detail_message, // 如果使用上面的 ErrorResponse 结构
         })
     }
 }
@@ -105,7 +94,10 @@ impl From<SqlxError> for AppError {
             SqlxError::Database(db_err) if db_err.is_unique_violation() => {
                 // 注意：这里可能需要更具体的错误信息，比如哪个字段冲突了
                 // 但从 From trait 内部很难获取上下文，所以通常返回一个通用的冲突错误
-                AppError::Conflict("记录已存在或违反唯一约束。".to_string())
+                let message = db_err.message();
+                let conflict_info =extract_mysql_conflict_info(message)
+                    .unwrap_or_else(|| "记录已存在或违反唯一约束".to_string());
+                AppError::Conflict(conflict_info)
             }
             // 可以添加更多对特定数据库错误的映射
             _ => AppError::DatabaseError(err), // 其他数据库错误都归为 AppError::DatabaseError

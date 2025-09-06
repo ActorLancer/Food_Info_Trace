@@ -1,4 +1,4 @@
-use actix_web::{get, post, web, Responder, HttpResponse};
+use actix_web::{get, post, web, HttpResponse};
 // use serde_json::Value as JsonValue;
 use crate::models::{
     AppState, FoodRecordRequest, GenericResponse, PaginationParams, FoodRecordDetailResponse,
@@ -6,9 +6,9 @@ use crate::models::{
     // PaginatedFoodListResponse
 };
 use crate::db;
-use sqlx::Error as SqlxError; // 引入 sqlx::Error 以便模式匹配
+ // 引入 sqlx::Error 以便模式匹配
 use crate::errors::AppError;
-use log::{info, error, warn, debug}; // 引入日志宏
+use log::{info, error}; // 引入日志宏
 
 #[post("/api/food-records")]
 pub async fn create_food_record_handler(

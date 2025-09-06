@@ -14,6 +14,7 @@ services:
       - "3306:3306" # 将主机的3306端口映射到容器的3306端口
     volumes:
       - mysql_data:/var/lib/mysql # 持久化数据卷
+      - ./init.sql:/docker-entrypoint-initdb.d/init.sql
     healthcheck: # 确保数据库启动完成才认为是健康的
       test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-uroot", "-p56865549"]
       interval: 10s
